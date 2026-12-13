@@ -7,18 +7,20 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
-        <string>/Users/YOUR_USERNAME/Library/Application Support/SMBAutoMount/mount.sh</string>
+        <string>/usr/bin/osascript</string>
+        <string>/Users/YOUR_USERNAME/Library/Application Support/SMBAutoMount/mount.js</string>
+        <string>smb://nas.example.ts.net/ShareA</string>
+        <string>smb://nas.example.ts.net/ShareB</string>
     </array>
 
     <key>RunAtLoad</key>
     <true/>
 
-    <key>KeepAlive</key>
-    <true/>
+    <key>StartInterval</key>
+    <integer>60</integer>
 
     <key>StandardErrorPath</key>
-    <string>/Users/YOUR_USERNAME/Library/Logs/smb-automount-stderr.log</string>
+    <string>/Users/YOUR_USERNAME/Library/Logs/smb-automount.log</string>
 
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>

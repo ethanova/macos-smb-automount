@@ -1,131 +1,79 @@
 # macOS SMB Auto-Mount
 
-Automatically mount an SMB share when a network target becomes reachable, and unmount when it disconnects. Silent, no popups, no polling.
+A per-user LaunchAgent mounts your SMB shares in Finder at login and retries missing shares every 60 seconds while you’re logged in and the Mac is awake. It checks TCP port 445 before trying a server. Existing volumes are left mounted so macOS can reconnect after sleep or a network change.
 
-This works with any network-driven event — a VPN connecting, a specific IP coming online, a host appearing on the local network. I use it with Tailscale to securely access SMB shares on my home server from anywhere.
+## 1. Pick the two SMB URLs
 
-## How It Works
+Use the same addresses at home and away. If the SMB server runs Tailscale, use its full MagicDNS name or Tailscale IP. Both shares can use the same host. If the server can’t run Tailscale, use its LAN address through an approved Tailscale subnet router and test it on an outside network. Overlapping LAN address ranges can affect routing.
 
-- A launchd agent runs a bash script that watches for reachability changes using `scutil -W -r`
-- `scutil` is kernel-notified on route changes — zero polling, zero network traffic at rest
-- When the target becomes reachable, the script mounts the share via Finder (silent, no dialogs)
-- When the target disconnects, it unmounts via `diskutil unmount force` (works even when server is unreachable)
-- Credentials are pulled from Keychain at runtime — never stored in plain text
-- sleepwatcher handles wake-from-sleep by restarting the agent, which re-checks reachability immediately
+Example URLs for two shares on one server:
 
-## Prerequisites
-
-- macOS (tested on Tahoe 26.2)
-- Homebrew
-- The SMB server's IP or hostname
-- SMB credentials (username/password)
-
-## Setup
-
-### 1. Store credentials in Keychain
-
-```bash
-security add-internet-password \
-  -a "YOUR_SMB_USERNAME" \
-  -s "YOUR_SERVER_IP_OR_HOSTNAME" \
-  -w "YOUR_PASSWORD" \
-  -T "" \
-  ~/Library/Keychains/login.keychain-db
+```text
+smb://nas.example.ts.net/Documents
+smb://nas.example.ts.net/Media%20Archive
 ```
 
-Replace:
-- `YOUR_SMB_USERNAME` — your SMB username
-- `YOUR_SERVER_IP_OR_HOSTNAME` — the IP or hostname of your SMB server
-- `YOUR_PASSWORD` — your SMB password
+Use `%20` for spaces and URL-encode other reserved characters in names. If you need to select a specific account, use `smb://username@host/share`. Keep passwords in Keychain. The agent uses the standard SMB port (445) and accepts a share name as the only path component.
 
-### 2. Install sleepwatcher
+See [Tailscale MagicDNS](https://tailscale.com/docs/features/magicdns) and [Tailscale subnet routers](https://tailscale.com/docs/features/subnet-routers).
 
-```bash
-brew install sleepwatcher
-brew services start sleepwatcher
+## 2. Save and verify the credentials
+
+Connect Tailscale on the Mac. In Finder, press **Command-K** and connect to each exact URL. Sign in as a registered user and select **Remember this password in my keychain**. Open a file or browse each share to confirm you have access.
+
+Eject both volumes in Finder, then run this from the repo with your two URLs:
+
+```sh
+/usr/bin/osascript ./mount.js \
+  'smb://ugreen.turkey-featherback.ts.net/Storage' \
+  'smb://synology.turkey-featherback.ts.net/Storage'
+
+/sbin/mount -t smbfs
 ```
 
-### 3. Create the mount script
+Both volumes should reappear in Finder. The script uses macOS NetFS with authentication dialogs disabled. If it logs a NetFS error, reconnect in Finder with the exact host and account first, then repeat the test.
 
-Copy `mount.sh` to a permanent location:
+## 3. Install the LaunchAgent
 
-```bash
-mkdir -p ~/Library/Application\ Support/SMBAutoMount
-cp mount.sh ~/Library/Application\ Support/SMBAutoMount/
-chmod 700 ~/Library/Application\ Support/SMBAutoMount/mount.sh
+If you installed an earlier version, first unload it with
+`launchctl bootout "gui/$(id -u)/com.smb.automount"`. If your `~/.wakeup`
+runs `launchctl stop com.smb.automount`, remove that line. The new agent
+handles retries on its own.
+
+Run these commands from the repo:
+
+```sh
+install_dir="$HOME/Library/Application Support/SMBAutoMount"
+agent="$HOME/Library/LaunchAgents/com.smb.automount.plist"
+
+mkdir -p "$install_dir" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+cp mount.js "$install_dir/"
+cp com.smb.automount.plist "$agent"
+nano "$agent"
 ```
 
-Edit the script and update the variables at the top:
+In the plist, replace both occurrences of `YOUR_USERNAME` with your macOS short username (`id -un`). If your home directory is outside `/Users`, use its full path in both entries. Replace the two sample URLs with the exact URLs from step 2. In Nano, press **Control-O**, **Return**, then **Control-X**.
 
-```bash
-TARGET_IP="YOUR_SERVER_IP"      # IP or hostname to watch for reachability
-SHARE_NAME="YOUR_SHARE_NAME"              # SMB share name
-MOUNT_PATH="/Volumes/YOUR_SHARE_NAME"     # Where it will mount (auto-created by Finder)
-SMB_USER="your_username"        # Must match what you used in Keychain
+Validate and load the agent from your logged-in desktop session:
+
+```sh
+plutil -lint "$agent" &&
+  launchctl bootstrap "gui/$(id -u)" "$agent"
 ```
 
-### 4. Install the launchd agent
+## 4. Test login, wake, and remote access
 
-Copy and edit the plist:
+1. Eject both volumes in Finder and check that they remount. To start an immediate check, run `launchctl kickstart "gui/$(id -u)/com.smb.automount"`.
+2. Sleep and wake the Mac, then open a file from each share. If macOS dropped a volume, allow about a minute for an automatic retry.
+3. Switch to a phone hotspot with Tailscale connected. Verify you can open files on both shares. Eject them once and let the agent remount them to test a fresh connection away from home.
 
-```bash
-cp com.smb.automount.plist ~/Library/LaunchAgents/
-```
+## Troubleshooting and removal
 
-Edit `~/Library/LaunchAgents/com.smb.automount.plist` and update the path to your mount.sh if needed.
-
-Load the agent:
-
-```bash
-launchctl load ~/Library/LaunchAgents/com.smb.automount.plist
-```
-
-### 5. Install the wake script
-
-```bash
-cp wakeup ~/.wakeup
-chmod 700 ~/.wakeup
-```
-
-If you changed the launchd label in the plist, update it in `~/.wakeup` too.
-
-## Files
-
-| File | Description |
-|------|-------------|
-| `mount.sh` | Main script — watches reachability, mounts/unmounts |
-| `com.smb.automount.plist` | launchd agent — runs mount.sh at login, keeps it alive |
-| `wakeup` | sleepwatcher script — restarts agent on wake from sleep |
-
-## Logs
-
-The agent logs to `~/Library/Logs/smb-automount.log`. Tail it to watch activity:
-
-```bash
-tail -f ~/Library/Logs/smb-automount.log
-```
-
-## Uninstall
-
-```bash
-launchctl unload ~/Library/LaunchAgents/com.smb.automount.plist
-rm ~/Library/LaunchAgents/com.smb.automount.plist
-rm -rf ~/Library/Application\ Support/SMBAutoMount
-rm ~/.wakeup
-brew services stop sleepwatcher
-brew uninstall sleepwatcher
-security delete-internet-password -a "YOUR_SMB_USERNAME" -s "YOUR_SERVER_IP_OR_HOSTNAME"
-```
-
-## Why This Approach?
-
-**Mount via Finder (`osascript`)**: Silent when credentials are in the URL. Creates a Disk Arbitration-managed mount that's user-accessible and appears in Finder.
-
-**Unmount via `diskutil unmount force`**: Works even when the server is unreachable. Raw `umount -f` doesn't work on Finder-managed mounts.
-
-**Watch via `scutil -W -r`**: Kernel-notified on route changes. No polling, no timers, no network traffic. The script runs two watchers in parallel — one on the target IP (catches VPN/tunnel route changes) and one on the default route (catches WiFi/transport changes that the IP watcher can miss when a tunnel route persists without underlying connectivity).
-
-**Wake detection via sleepwatcher**: `scutil` can miss the reachability event on wake from sleep (the event fires while the process is still suspended). sleepwatcher detects wake via IOKit power notifications and restarts the agent, which re-checks state immediately.
+- Check the agent with `launchctl print "gui/$(id -u)/com.smb.automount"`. An idle agent is normal between checks.
+- Check mounts with `/sbin/mount -t smbfs` and see mount attempts with `tail -f ~/Library/Logs/smb-automount.log`. When a host fails the TCP probe, the agent skips it quietly until the next run. Test the probe directly with `nc -vz -G 3 nas.example.ts.net 445`, using your actual host.
+- If a mounted volume stays listed but won’t open after the server is reachable again, close any files using it and eject it in Finder. The next check can mount it again. Use the same host spelling for manual connections and for the agent so it recognizes existing mounts.
+- To change the URLs, stop the job with `launchctl bootout "gui/$(id -u)/com.smb.automount"`, edit the installed plist, and run the validation and bootstrap commands again.
+- To uninstall, boot out the job as above and delete `~/Library/LaunchAgents/com.smb.automount.plist` and `~/Library/Application Support/SMBAutoMount/mount.js`. You can eject the shares in Finder.
 
 ## License
 
