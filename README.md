@@ -49,7 +49,7 @@ agent="$HOME/Library/LaunchAgents/com.smb.automount.plist"
 mkdir -p "$install_dir" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 cp mount.js "$install_dir/"
 cp com.smb.automount.plist "$agent"
-nano "$agent"
+vim "$agent"
 ```
 
 In the plist, replace both occurrences of `YOUR_USERNAME` with your macOS short username (`id -un`). If your home directory is outside `/Users`, use its full path in both entries. Replace the two sample URLs with the exact URLs from step 2. In Nano, press **Control-O**, **Return**, then **Control-X**.
