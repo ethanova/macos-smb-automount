@@ -8,7 +8,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>/usr/bin/osascript</string>
-        <string>/Users/ethangarber/Library/Application Support/SMBAutoMount/mount.js</string>
+        <string>/Users/ethan/Library/Application Support/SMBAutoMount/mount.js</string>
         <string>smb://synology.turkey-featherback.ts.net/Storage</string>
         <string>smb://ugreen.turkey-featherback.ts.net/Storage</string>
     </array>
@@ -20,7 +20,7 @@
     <integer>60</integer>
 
     <key>StandardErrorPath</key>
-    <string>/Users/ethangarber/Library/Logs/smb-automount.log</string>
+    <string>/Users/ethan/Library/Logs/smb-automount.log</string>
 
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
